@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { analyzeProject } from '@ng-census/core';
 import type { AnalysisResult } from '@ng-census/core';
-import { renderHtml } from 'ng-census';
+import { DATA_ELEMENT_ID, TAILWIND_CDN, renderHtml } from 'ng-census';
 
 /**
  * The HTML report.
@@ -25,18 +25,70 @@ async function report(projectRoot: string): Promise<string> {
 }
 
 describe('the HTML report', () => {
-  test('is a complete, self-contained document', async () => {
+  test('is a complete document', async () => {
     const html = await report(V22);
-
     assert.ok(html.startsWith('<!doctype html>'));
     assert.ok(html.includes('</html>'));
+  });
 
-    // It has to open from a file:// path on a laptop with no internet, and
-    // survive being emailed. Nothing may be fetched.
-    assert.equal(html.includes('http://'), false);
-    assert.equal(html.includes('https://'), false);
-    assert.equal(html.includes('<script'), false);
-    assert.equal(html.includes('@import'), false);
+  test('loads exactly one outside resource: a pinned Tailwind build', async () => {
+    const html = await report(V22);
+
+    // Pinned to an exact version. A floating one would restyle every old
+    // report the day Tailwind ships a change.
+    assert.match(TAILWIND_CDN, /@\d+\.\d+\.\d+$/);
+    assert.ok(html.includes(`<script src="${TAILWIND_CDN}"></script>`));
+
+    // Nothing else is fetched: no fonts, no images, no analytics.
+    const urls = html.match(/https?:\/\/[^"'\s<)]+/g) ?? [];
+    assert.deepEqual([...new Set(urls)], [TAILWIND_CDN]);
+
+    // The only scripts are Tailwind and the data block, which never runs.
+    const scripts = html.match(/<script[^>]*>/g) ?? [];
+    assert.deepEqual(scripts, [
+      `<script src="${TAILWIND_CDN}">`,
+      `<script type="application/json" id="${DATA_ELEMENT_ID}">`,
+    ]);
+  });
+
+  test('styles with classes, not a hand-written stylesheet', async () => {
+    const html = await report(V22);
+    // The only CSS left is the colour palette, handed to Tailwind as theme
+    // values. Layout and spacing all come from utility classes.
+    const styles = html.match(/<style[^>]*>/g) ?? [];
+    assert.deepEqual(styles, ['<style type="text/tailwindcss">']);
+    assert.ok(html.includes('class="mb-5 rounded-xl border border-line bg-surface p-5'));
+  });
+
+  test('embeds the full run as JSON that reads back unchanged', async () => {
+    const result = await analyzeProject({ projectRoot: V22 });
+    const html = renderHtml(result, V22);
+
+    const match = new RegExp(
+      `<script type="application/json" id="${DATA_ELEMENT_ID}">([\\s\\S]*?)</script>`,
+    ).exec(html);
+    assert.ok(match?.[1], 'expected an embedded JSON block');
+
+    // What a tool gets back is exactly what the analyzer produced.
+    assert.deepEqual(JSON.parse(match[1]), JSON.parse(JSON.stringify(result)));
+  });
+
+  test('a file path cannot break out of the embedded JSON', async () => {
+    const result = await analyzeProject({ projectRoot: V22 });
+    const entity = result.entities[0];
+    assert.ok(entity);
+
+    // The one real danger of JSON inside HTML: this text would end the block
+    // early and turn everything after it into live markup.
+    entity.filePath = 'src/</script><script>alert(1)</script>.ts';
+    const html = renderHtml(result, V22);
+
+    const block = html.slice(html.indexOf(`id="${DATA_ELEMENT_ID}"`));
+    assert.equal(block.indexOf('</script>'), block.lastIndexOf('</script>'), 'data block closed early');
+    assert.equal(html.includes('<script>alert'), false);
+
+    const json = block.slice(block.indexOf('>') + 1, block.indexOf('</script>'));
+    assert.equal((JSON.parse(json) as AnalysisResult).entities[0]?.filePath, entity.filePath);
   });
 
   test('leads with the migration burndown', async () => {
@@ -95,7 +147,7 @@ describe('the HTML report', () => {
       .filter((f) => f.rule === 'legacy-control-flow').length;
 
     assert.ok(legacy > 0);
-    assert.ok(html.includes(`<td class="num">${legacy}</td>`));
+    assert.match(html, new RegExp(`Legacy control flow</th><td class="[^"]*">${legacy}</td>`));
     assert.ok(html.includes(`${result.entities.length} components`));
   });
 

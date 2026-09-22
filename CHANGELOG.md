@@ -12,6 +12,28 @@ breaks.
 
 ## [Unreleased]
 
+### Changed
+
+- **The HTML report is styled with Tailwind, loaded from a CDN**, instead of a
+  hand-written stylesheet. The version is pinned exactly, so a report keeps its
+  look. This means the report now **needs internet to be styled**: offline, or
+  where outside scripts are blocked, it shows as plain HTML with every number
+  still in it.
+- The README is much shorter; the detail moved to `docs/USAGE.md`. The npm
+  description now says what the tool does.
+
+### Added
+
+- The HTML report embeds the full run as JSON in a
+  `<script type="application/json" id="ng-census-data">` block, so one file
+  holds both the readable report and the raw data. The browser never runs it,
+  and every `<`, `>` and `&` in it is escaped so a file path from the analyzed
+  code cannot end the block early.
+
+## [0.1.0] — 2026-09-21
+
+First release.
+
 ### Added
 
 - `empty-lifecycle-hook` and `empty-constructor`, with the metrics

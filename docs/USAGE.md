@@ -8,7 +8,7 @@ Everything the README leaves out. For what each metric means exactly, see
 
 ```bash
 ng-census analyze  [path]   # terminal summary
-ng-census report   [path]   # self-contained HTML report
+ng-census report   [path]   # HTML report, with the raw data inside
 ng-census baseline [path]   # snapshot the current state
 ng-census check    [path]   # compare with the snapshot, exit 1 on regression
 ng-census repo-map [path]   # one line per component, for coding agents
@@ -96,9 +96,22 @@ ng-census report                    # writes census-report.html
 ng-census report --out review.html
 ```
 
-One file, no scripts, no fonts, no network: it opens offline, survives being
-emailed, and prints. It leads with the migration progress, then the components
-worth opening first, a per-folder breakdown, and every finding with its line.
+One file with two parts: a page for people, and the full run as JSON for
+tools. It leads with the migration progress, then the components worth opening
+first, a per-folder breakdown, and every finding with its line.
+
+**It needs internet to look right.** Styling comes from Tailwind, loaded from a
+CDN (pinned to an exact version, so an old report never changes its look).
+Offline, or on a network that blocks outside scripts, the page shows as plain
+unstyled HTML — every number is still there, just not laid out.
+
+To get the raw data back out of a report:
+
+```js
+JSON.parse(document.getElementById('ng-census-data').textContent)
+```
+
+The data block is `type="application/json"`, so the browser never runs it.
 
 It has no score and no red or green meters on purpose. A single number gets
 someone asked to raise it, and a red bar at 38% OnPush asserts that 38% is
