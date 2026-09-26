@@ -1,4 +1,4 @@
-import type { AnalysisResult, ComponentEntity, Entity } from '@ng-census/core';
+import type { AnalysisResult, ComponentEntity, Entity, RouteMetrics } from '@ng-census/core';
 import { capabilities } from '@ng-census/core';
 
 /**
@@ -23,6 +23,24 @@ export function isComponent(entity: Entity): entity is ComponentEntity {
 
 export function componentsOf(result: AnalysisResult): ComponentEntity[] {
   return result.entities.filter(isComponent);
+}
+
+export type RouteEntity = Entity<RouteMetrics>;
+
+export function isRoute(entity: Entity): entity is RouteEntity {
+  return entity.kind === 'route';
+}
+
+export function routesOf(result: AnalysisResult): RouteEntity[] {
+  return result.entities.filter(isRoute);
+}
+
+/** Sum one route metric across every configuration in the run. */
+export function totalRouteMetric(
+  routes: readonly RouteEntity[],
+  pick: (m: RouteMetrics) => number | null,
+): number {
+  return routes.reduce((total, route) => total + (pick(route.metrics) ?? 0), 0);
 }
 
 /**

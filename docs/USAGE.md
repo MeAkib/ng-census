@@ -143,6 +143,29 @@ One dense line per component, the files most worth opening first. Capped at
 200 rows, because a map that does not fit in an agent's context pushes out the
 code it was reading.
 
+## Routes
+
+Route configurations are measured alongside components — a typed `Routes`
+constant, an inline `provideRouter([...])`, or `RouterModule.forRoot/forChild`.
+Each configuration is one entity, and the terminal shows a summary:
+
+```
+  Routes                34  12 eager · 22 lazy
+  ⚠ 2 route entries built at runtime, not measured
+```
+
+**Eager against lazy is the number to act on.** A route with `component:` puts
+that component in the bundle every visitor downloads, whether they ever go
+there or not. `loadComponent` is the modern form.
+
+A route built at runtime — spread in, or returned by a function — cannot be
+read from the source. Those are counted separately rather than quietly left
+out, so you can see how much of the config was actually measured.
+
+Only `eagerRoutes` fails a build. Guards and resolvers are reported, never
+gated: telling a class guard from a functional one relies on the naming
+convention, and a heuristic that fails a build is a wall with no door.
+
 ## Configuration
 
 Optional: `.ng-censusrc`, `.ng-censusrc.json`, or an `ngCensus` key in

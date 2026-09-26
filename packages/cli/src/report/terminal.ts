@@ -3,6 +3,8 @@ import { LTS_END_DATES, MIN_FULL_SUPPORT, MIN_SUPPORTED, supportLevel } from '@n
 import {
   attentionWeight,
   componentsOf,
+  routesOf,
+  totalRouteMetric,
   displayName,
   isOnPush,
   isStandalone,
@@ -34,15 +36,24 @@ export function renderTerminal(result: AnalysisResult, topN: number): string {
   const warning = renderVersionWarning(result);
   if (warning) lines.push(warning, '');
 
-  if (components.length === 0) {
+  // A library of route configs and no components is a real project, not an
+  // empty one. Only a run that found nothing at all gets the advice.
+  if (result.entities.length === 0) {
     lines.push(...renderNothingFound(result), '');
     return lines.join('\n');
   }
 
-  lines.push(...renderSummary(components, result.run.angularMajor));
+  if (components.length > 0) {
+    lines.push(...renderSummary(components, result.run.angularMajor));
+    if (routesOf(result).length > 0) lines.push('');
+  }
+  lines.push(...renderRoutes(result));
   lines.push('');
-  lines.push(...renderNeedsAttention(components, topN));
-  lines.push('');
+
+  if (components.length > 0) {
+    lines.push(...renderNeedsAttention(components, topN));
+    lines.push('');
+  }
   lines.push('  --out report.html for the full report, --json for the raw data');
   lines.push('');
 
@@ -157,6 +168,34 @@ function renderSummary(components: ComponentEntity[], major: number | null): str
   const controlFlow = modernControlFlowRatio(components);
   if (controlFlow !== null) {
     lines.push(`  Modern control flow ${formatPercent(controlFlow)}  ${bar(controlFlow)}`);
+  }
+
+  return lines;
+}
+
+/**
+ * One line for routes, only when there are any.
+ *
+ * Eager against lazy is the number a developer acts on: an eager route puts
+ * its component in the bundle every visitor downloads, whether they go there
+ * or not.
+ */
+function renderRoutes(result: AnalysisResult): string[] {
+  const routes = routesOf(result);
+  if (routes.length === 0) return [];
+
+  const total = totalRouteMetric(routes, (m) => m.routeCount);
+  const eager = totalRouteMetric(routes, (m) => m.eagerRoutes);
+  const lazy = totalRouteMetric(routes, (m) => m.lazyRoutes);
+
+  const lines = [`  Routes              ${String(total).padStart(4)}  ${eager} eager · ${lazy} lazy`];
+
+  // Routes built at runtime cannot be read. Saying so is the difference
+  // between "none" and "we could not look".
+  if (result.run.dynamicRoutes > 0) {
+    lines.push(
+      `  ⚠ ${result.run.dynamicRoutes} route entr${result.run.dynamicRoutes === 1 ? 'y' : 'ies'} built at runtime, not measured`,
+    );
   }
 
   return lines;

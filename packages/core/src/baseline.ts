@@ -71,6 +71,12 @@ export const GUARDED_METRICS: Readonly<Record<string, Direction>> = {
   loopsTrackedByIndex: 'lower-is-better',
   innerHtmlBindings: 'lower-is-better',
   subscribeCalls: 'lower-is-better',
+  // Routes. A route turning from lazy to eager is exact, cannot be gamed into
+  // worse design, and only happens when someone changes how it loads.
+  // `guardCount` and `routeCount` are not here: both grow with legitimate
+  // work, and telling a class guard from a functional one is a naming
+  // convention rather than a fact.
+  eagerRoutes: 'lower-is-better',
 };
 
 /**
@@ -101,6 +107,7 @@ const DEBT_METRICS: readonly string[] = [
   // scaffolding would get the gate switched off before it caught anything.
   'emptyLifecycleHooks',
   'emptyConstructors',
+  'eagerRoutes',
 ];
 
 /** Raw decorator flags where one value is unambiguously a step backwards. */
@@ -136,6 +143,11 @@ export const METRIC_LABELS: Readonly<Record<string, string>> = {
   signalApiCalls: 'signal API calls',
   emptyLifecycleHooks: 'empty lifecycle hooks',
   emptyConstructors: 'empty constructors',
+  eagerRoutes: 'eagerly loaded routes',
+  lazyRoutes: 'lazy routes',
+  routeCount: 'routes',
+  routeDepth: 'route nesting depth',
+  guardCount: 'guards',
 };
 
 export function createBaseline(result: AnalysisResult): Baseline {

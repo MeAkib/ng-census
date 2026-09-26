@@ -245,6 +245,7 @@ becomes a visible warning instead.
 | How is a component found? | `packages/core/src/discover.ts` |
 | Where do I add a class metric? | `packages/core/src/rules/class.ts` |
 | Where do I add a template metric? | `packages/core/src/rules/template.ts` |
+| Where do I add a route rule? | `packages/core/src/rules/route.ts` |
 | Why does the CI gate fail on this? | `packages/core/src/baseline.ts` |
 | What does the terminal print? | `packages/cli/src/report/terminal.ts` |
 | What does the HTML report contain? | `packages/cli/src/report/html.ts` |

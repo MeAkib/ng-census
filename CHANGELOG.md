@@ -12,6 +12,21 @@ breaks.
 
 ## [Unreleased]
 
+### Added
+
+- **Route rules.** Route configurations are now measured as entities of their
+  own: `routeCount`, `routeDepth`, `guardCount`, `eagerRoutes`, `lazyRoutes`,
+  with findings for `eager-route`, `ngmodule-lazy-load`, `class-based-guard`,
+  `class-based-resolver`, `missing-title` and `missing-wildcard`. Typed
+  `Routes` constants, inline `provideRouter([...])`, and
+  `RouterModule.forRoot/forChild` are all recognised.
+- Routes that cannot be read because they are built at runtime are counted in
+  `run.dynamicRoutes` and named in the terminal and report, so partial
+  coverage is visible rather than silent.
+- `eagerRoutes` fails the build when it rises, and counts as debt on a newly
+  added configuration. Guards, resolvers and the NgModule check rest on naming
+  conventions, so they are reported and never gated.
+
 ### Changed
 
 - **The HTML report is styled with Tailwind, loaded from a CDN**, instead of a

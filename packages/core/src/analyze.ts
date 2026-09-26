@@ -3,14 +3,16 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { findComponents } from './discover.js';
+import { findComponents, findRouteConfigs } from './discover.js';
 import { analyzeClass } from './rules/class.js';
 import { analyzeTemplate } from './rules/template.js';
+import { analyzeRoutes } from './rules/route.js';
 import { parse, resolveTemplate } from './template.js';
 import { BUNDLED_COMPILER_MAJOR, capabilities, detectAngularVersion } from './version.js';
 import type {
   AnalysisResult,
   AngularMajorSource,
+  RouteMetrics,
   ComponentEntity,
   ComponentMetrics,
   Entity,
@@ -123,6 +125,7 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<AnalysisR
     ? options.include.map((path) => resolve(projectRoot, path))
     : collectSourceFiles(walkRoot);
   let filesAnalyzed = 0;
+  let dynamicRoutes = 0;
 
   for (const absolute of candidates) {
     const filePath = toRepoRelative(projectRoot, absolute);
@@ -137,14 +140,30 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<AnalysisR
 
     // Cheap text check before parsing. Every decorator the discovery step can
     // match ends in "Component" — including the namespaced `@core.Component`
-    // form — so a file without that word cannot contain one. On a workspace of
-    // a few thousand files this skips parsing almost all of them.
-    if (!text.includes('Component')) continue;
+    // form — and every route config mentions "Route" somewhere: the `Routes`
+    // type, `RouterModule`, or `provideRouter`. A file with neither word
+    // cannot hold either, so on a workspace of a few thousand files this skips
+    // parsing almost all of them.
+    if (!text.includes('Component') && !text.includes('Route')) continue;
 
     const sourceFile = project.createSourceFile(absolute, text, { overwrite: true });
 
     for (const component of findComponents(sourceFile)) {
       entities.push(buildComponentEntity(component, filePath, projectRoot, caps, unknownNodeTypes));
+    }
+
+    for (const config of findRouteConfigs(sourceFile)) {
+      const result = analyzeRoutes(config.array, filePath, config.isRoot);
+      dynamicRoutes += result.dynamicRoutes;
+
+      entities.push({
+        kind: 'route',
+        id: `${filePath}::${config.name}`,
+        filePath,
+        className: config.name,
+        metrics: result.metrics,
+        findings: result.findings,
+      });
     }
 
     // Metrics and findings are plain data by the time we get here, so the AST
@@ -167,7 +186,7 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<AnalysisR
     capabilityMajor,
     compilerSource: 'bundled',
     unknownNodeTypes: [...unknownNodeTypes].sort(),
-    dynamicRoutes: 0,
+    dynamicRoutes,
     filesScanned: candidates.length,
     filesAnalyzed,
     scope: options.scope ?? null,

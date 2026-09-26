@@ -1,8 +1,10 @@
-import type { AnalysisResult, ComponentEntity, Finding } from '@ng-census/core';
+import type { AnalysisResult, ComponentEntity, Entity, Finding } from '@ng-census/core';
 import { LTS_END_DATES, TOOL_VERSION } from '@ng-census/core';
 import {
   attentionWeight,
   componentsOf,
+  routesOf,
+  totalRouteMetric,
   displayName,
   isOnPush,
   isStandalone,
@@ -79,6 +81,12 @@ const BURNDOWN_RULES: ReadonlyArray<{ rule: string; label: string; modern: strin
   { rule: 'loop-tracked-by-index', label: '@for tracked by $index', modern: 'track by identity' },
   { rule: 'method-call-in-template', label: 'Method call in a binding', modern: 'a signal or a field' },
   { rule: 'inner-html-binding', label: '[innerHTML] binding', modern: 'a sanitized alternative' },
+  { rule: 'eager-route', label: 'Eagerly loaded route', modern: 'loadComponent' },
+  { rule: 'ngmodule-lazy-load', label: 'Route loading an NgModule', modern: 'loadChildren to routes' },
+  { rule: 'class-based-guard', label: 'Class-based guard', modern: 'CanActivateFn' },
+  { rule: 'class-based-resolver', label: 'Class-based resolver', modern: 'ResolveFn' },
+  { rule: 'missing-title', label: 'Route with no title', modern: 'title on the route' },
+  { rule: 'missing-wildcard', label: 'Root config with no ** route', modern: "a '**' route" },
 ];
 
 // ------------------------------------------------------------ class sets ---
@@ -115,7 +123,7 @@ export function renderHtml(result: AnalysisResult, projectRoot: string): string 
     `<body class="bg-page px-4 text-[15px] leading-relaxed text-ink antialiased">`,
     `<main class="mx-auto max-w-6xl py-10">`,
     renderHeader(result, projectRoot, components),
-    components.length === 0 ? renderEmpty(result) : renderBody(result, components, major),
+    result.entities.length === 0 ? renderEmpty(result) : renderBody(result, components, major),
     renderFooter(result),
     `</main>`,
     renderData(result),
@@ -130,13 +138,18 @@ function renderBody(
   components: ComponentEntity[],
   major: number | null,
 ): string {
+  // Each section decides for itself whether it has anything to say. A project
+  // of route configs and no components still gets a report.
+  const hasComponents = components.length > 0;
+
   return [
-    renderHero(components, major),
+    hasComponents ? renderHero(components, major) : '',
     renderDeadline(result),
-    renderBurndown(components),
-    renderAttention(components, major),
-    renderByFolder(components, major),
-    renderFindings(components),
+    renderBurndown(result.entities, components),
+    hasComponents ? renderAttention(components, major) : '',
+    renderRoutes(result),
+    hasComponents ? renderByFolder(components, major) : '',
+    renderFindings(result.entities),
   ].join('\n');
 }
 
@@ -319,8 +332,8 @@ function renderDeadline(result: AnalysisResult): string {
 
 // ------------------------------------------------------------- burndown ---
 
-function renderBurndown(components: ComponentEntity[]): string {
-  const counts = countFindingsByRule(components);
+function renderBurndown(entities: readonly Entity[], components: ComponentEntity[]): string {
+  const counts = countFindingsByRule(entities);
 
   const rows = BURNDOWN_RULES.map(({ rule, label, modern }) => {
     const entry = counts.get(rule);
@@ -410,6 +423,59 @@ function renderAttention(components: ComponentEntity[], major: number | null): s
   );
 }
 
+// --------------------------------------------------------------- routes ---
+
+/**
+ * One row per route configuration.
+ *
+ * Eager against lazy is the number worth acting on: an eager route puts its
+ * component into the bundle every visitor downloads, whether they ever go
+ * there or not.
+ */
+function renderRoutes(result: AnalysisResult): string {
+  const routes = routesOf(result);
+  if (routes.length === 0) return '';
+
+  const rows = routes
+    .slice()
+    .sort((a, b) => (b.metrics.eagerRoutes ?? 0) - (a.metrics.eagerRoutes ?? 0))
+    .map((route) => {
+      const m = route.metrics;
+      return (
+        `<tr><th scope="row" class="${TH_ROW}"><span class="block">${escapeHtml(route.className)}</span>` +
+        `<span class="block font-mono text-xs font-normal break-all text-muted">${escapeHtml(route.filePath)}</span></th>` +
+        `<td class="${TD} ${NUM}">${cell(m.routeCount)}</td>` +
+        `<td class="${TD} ${NUM}">${cell(m.eagerRoutes)}</td>` +
+        `<td class="${TD} ${NUM}">${cell(m.lazyRoutes)}</td>` +
+        `<td class="${TD} ${NUM}">${cell(m.routeDepth)}</td>` +
+        `<td class="${TD} ${NUM}">${cell(m.guardCount)}</td></tr>`
+      );
+    })
+    .join('\n');
+
+  const head = ['Configuration', 'Routes', 'Eager', 'Lazy', 'Depth', 'Guards']
+    .map((label, i) => `<th scope="col" class="${TH_COL}${i > 0 ? ` ${NUM}` : ''}">${label}</th>`)
+    .join('');
+
+  const dynamic = result.run.dynamicRoutes;
+  const totals = `${totalRouteMetric(routes, (m) => m.eagerRoutes)} of ` +
+    `${totalRouteMetric(routes, (m) => m.routeCount)} routes load eagerly`;
+
+  return section(
+    'Routes',
+    [
+      `<p class="${LEDE}">${totals}. An eagerly loaded route puts its component in the bundle
+       every visitor downloads, whether they go there or not.</p>`,
+      tableWrap(`<table class="${TABLE}"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`),
+      dynamic > 0
+        ? `<p class="mt-3 ${NOTE}">${dynamic} route ${plural(dynamic, 'entry', 'entries')} could not be
+           read, because they are built at runtime rather than written out. They are not counted in
+           any number above.</p>`
+        : '',
+    ].join('\n'),
+  );
+}
+
 // -------------------------------------------------------------- folders ---
 
 /**
@@ -460,11 +526,11 @@ function renderByFolder(components: ComponentEntity[], major: number | null): st
 
 // ------------------------------------------------------------- findings ---
 
-function renderFindings(components: ComponentEntity[]): string {
+function renderFindings(entities: readonly Entity[]): string {
   const byRule = new Map<string, Finding[]>();
 
-  for (const component of components) {
-    for (const finding of component.findings) {
+  for (const entity of entities) {
+    for (const finding of entity.findings) {
       const bucket = byRule.get(finding.rule);
       if (bucket) bucket.push(finding);
       else byRule.set(finding.rule, [finding]);
@@ -600,12 +666,12 @@ function note(level: NoteLevel, heading: string, body: string): string {
 }
 
 function countFindingsByRule(
-  components: readonly ComponentEntity[],
+  entities: readonly Entity[],
 ): Map<string, { total: number; files: Set<string> }> {
   const counts = new Map<string, { total: number; files: Set<string> }>();
 
-  for (const component of components) {
-    for (const finding of component.findings) {
+  for (const entity of entities) {
+    for (const finding of entity.findings) {
       const entry = counts.get(finding.rule) ?? { total: 0, files: new Set<string>() };
       entry.total += 1;
       entry.files.add(finding.file);

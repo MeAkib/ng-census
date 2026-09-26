@@ -1,5 +1,11 @@
 import { Node, SyntaxKind } from 'ts-morph';
-import type { ClassDeclaration, Decorator, ObjectLiteralExpression, SourceFile } from 'ts-morph';
+import type {
+  ArrayLiteralExpression,
+  ClassDeclaration,
+  Decorator,
+  ObjectLiteralExpression,
+  SourceFile,
+} from 'ts-morph';
 import type { ChangeDetectionFlag, StandaloneFlag, TemplateKind } from './types.js';
 
 /**
@@ -65,7 +71,7 @@ export function findComponents(sourceFile: SourceFile): DiscoveredComponent[] {
       templateUrl: readStringProperty(config, 'templateUrl'),
       inlineTemplate: readStringProperty(config, 'template'),
       inlineTemplateLine: readPropertyStartLine(config, 'template'),
-      decoratorPosition: positionOf(decorator),
+      decoratorPosition: positionOfNode(decorator),
     });
   }
 
@@ -175,15 +181,135 @@ function readPropertyStartLine(
   return initializer?.getStartLineNumber();
 }
 
-/** 1-based line and column where a node starts. */
-function positionOf(decorator: Decorator): { line: number; col: number } {
-  const sourceFile = decorator.getSourceFile();
-  const { line, column } = sourceFile.getLineAndColumnAtPos(decorator.getStart());
-  return { line, col: column };
-}
-
 function readTemplateKind(config: ObjectLiteralExpression | undefined): TemplateKind {
   if (getPropertyInitializer(config, 'template')) return 'inline';
   if (getPropertyInitializer(config, 'templateUrl')) return 'external';
   return 'missing';
+}
+
+/**
+ * A route configuration found in a file: the array, and what we know about it.
+ */
+export interface DiscoveredRoutes {
+  /** The array literal itself. */
+  array: ArrayLiteralExpression;
+  /** The name to identify it by: the variable, or the call it was passed to. */
+  name: string;
+  /**
+   * True when this array is the application's root configuration — passed
+   * straight to `provideRouter()` or `RouterModule.forRoot()` in this file.
+   *
+   * Only the root configuration needs a `**` wildcard, so the rule that checks
+   * for one must know the difference. A `Routes` const declared here and
+   * passed to `provideRouter` in another file cannot be told apart from a
+   * child config without opening that file, so it counts as not-root: saying
+   * nothing is better than a warning that might be wrong.
+   */
+  isRoot: boolean;
+  position: { line: number; col: number };
+}
+
+/** Calls whose first argument is the application's root route configuration. */
+const ROOT_ROUTER_CALLS = new Set(['provideRouter', 'forRoot']);
+
+/** Calls whose first argument is a route configuration of any kind. */
+const ROUTER_CALLS = new Set([...ROOT_ROUTER_CALLS, 'forChild']);
+
+/**
+ * Find every route configuration in a file.
+ *
+ * Three shapes are recognised, which is what real Angular code uses:
+ *
+ *   export const routes: Routes = [...]           // a typed constant
+ *   provideRouter([...])                          // inline at the root
+ *   RouterModule.forRoot([...]) / forChild([...]) // the NgModule form
+ *
+ * A config reached only through a variable from another file is not found, and
+ * that is deliberate: opening that file is what the single-file rule forbids.
+ * Routes built at runtime are not found either — the `dynamicRoutes` count in
+ * the run object exists so that gap is visible rather than silent.
+ */
+export function findRouteConfigs(sourceFile: SourceFile): DiscoveredRoutes[] {
+  const found: DiscoveredRoutes[] = [];
+  const seen = new Set<ArrayLiteralExpression>();
+  const used = new Map<string, number>();
+
+  const add = (array: ArrayLiteralExpression, name: string, isRoot: boolean): void => {
+    if (seen.has(array)) return;
+    seen.add(array);
+
+    // Names become entity ids, and two ids that are equal are one entity to
+    // every later step. A file with two `forChild([...])` calls would collide,
+    // so the second one is `forChild#2`. Numbered by source order, which is
+    // stable as long as the file is not reordered.
+    const count = (used.get(name) ?? 0) + 1;
+    used.set(name, count);
+
+    found.push({
+      array,
+      name: count === 1 ? name : `${name}#${count}`,
+      isRoot,
+      position: positionOfNode(array),
+    });
+  };
+
+  // provideRouter([...]), RouterModule.forRoot([...]), .forChild([...])
+  for (const call of sourceFile.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+    const callee = call.getExpression();
+    const name = Node.isPropertyAccessExpression(callee)
+      ? callee.getName()
+      : Node.isIdentifier(callee)
+        ? callee.getText()
+        : '';
+    if (!ROUTER_CALLS.has(name)) continue;
+
+    const [first] = call.getArguments();
+    if (first && Node.isArrayLiteralExpression(first)) {
+      add(first, name, ROOT_ROUTER_CALLS.has(name));
+      continue;
+    }
+
+    // provideRouter(routes) — the array is declared above in the same file.
+    if (first && Node.isIdentifier(first)) {
+      const declared = findArrayVariable(sourceFile, first.getText());
+      if (declared) add(declared, first.getText(), ROOT_ROUTER_CALLS.has(name));
+    }
+  }
+
+  // const routes: Routes = [...]
+  for (const declaration of sourceFile.getVariableDeclarations()) {
+    const initializer = declaration.getInitializer();
+    if (!initializer || !Node.isArrayLiteralExpression(initializer)) continue;
+    if (!isRouteType(declaration.getTypeNode()?.getText())) continue;
+
+    add(initializer, declaration.getName(), false);
+  }
+
+  return found;
+}
+
+/** `Routes`, `Route[]`, and their namespaced spellings. */
+function isRouteType(text: string | undefined): boolean {
+  if (!text) return false;
+  const bare = text.replace(/^.*\./, '').replace(/\s/g, '');
+  return bare === 'Routes' || bare === 'Route[]' || bare === 'Array<Route>';
+}
+
+function findArrayVariable(
+  sourceFile: SourceFile,
+  name: string,
+): ArrayLiteralExpression | undefined {
+  for (const declaration of sourceFile.getVariableDeclarations()) {
+    if (declaration.getName() !== name) continue;
+    const initializer = declaration.getInitializer();
+    if (initializer && Node.isArrayLiteralExpression(initializer)) return initializer;
+  }
+  return undefined;
+}
+
+/** 1-based line and column where a node starts. */
+export function positionOfNode(node: Node): { line: number; col: number } {
+  const sourceFile = node.getSourceFile();
+  const { line, column } = sourceFile.getLineAndColumnAtPos(node.getStart());
+  return { line, col: column };
 }

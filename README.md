@@ -58,9 +58,12 @@ old pattern. Adding components, dependencies or code is never a failure.
 | `*ngFor` without `trackBy`, `@for` tracked by `$index` | tracking by identity |
 | Empty `ngOnInit() {}` and `constructor() {}` | delete them |
 | No `OnPush` and no signals | `OnPush` |
+| Routes with `component:`, or loading an NgModule | `loadComponent`, routes |
+| Class guards and resolvers, routes with no `title` | `CanActivateFn`, `ResolveFn`, a title |
 
-Also: method calls in bindings and `[innerHTML]`. Every finding has a file,
-line and column. Exact definitions: [RULES.md](RULES.md).
+Also: method calls in bindings, `[innerHTML]`, and root route configs with no
+`**` wildcard. Every finding has a file, line and column. Exact definitions:
+[RULES.md](RULES.md).
 
 ## Requirements
 

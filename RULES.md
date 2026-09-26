@@ -235,36 +235,85 @@ Verify current schematic command names before writing docs.
 
 ---
 
-## 3. Route rules (v1.1 — tier 1)
+## 3. Route rules
 
-Route configs are plain TypeScript arrays. `ts-morph` reads them directly.
-No new parser needed.
+Route configs are plain TypeScript arrays, so `ts-morph` reads them directly.
+No new parser is needed. The care goes into being honest about what one file
+can know.
 
-| id | Detects | Why it matters |
+### What counts as a route configuration
+
+One entity per configuration, not per route. Three shapes are recognised,
+which is what real Angular code writes:
+
+```ts
+export const routes: Routes = [ ... ]          // a typed constant
+provideRouter([ ... ])                          // inline at the root
+RouterModule.forRoot([ ... ]) / forChild([ ... ])
+```
+
+The entity id is `<file>::<name>`, where the name is the variable or the call.
+A file with two `forChild` calls numbers the second `forChild#2`, because two
+equal ids would be one entity to every later step.
+
+A config reached only through a variable imported from another file is not
+found. That is the single-file rule, not an oversight.
+
+### Metrics
+
+| id | Counts |
+|---|---|
+| `routeCount` | Route objects in the config, including nested ones |
+| `routeDepth` | Deepest `children` nesting. The top level is 1 |
+| `guardCount` | Entries across `canActivate`, `canActivateChild`, `canDeactivate`, `canMatch`, `canLoad` |
+| `eagerRoutes` | Routes with `component:` |
+| `lazyRoutes` | Routes with `loadComponent:` or `loadChildren:` |
+
+### Findings
+
+| id | Fires on | Does not fire on |
 |---|---|---|
-| `eager-route` | `component:` instead of `loadComponent:` | Bundle size |
-| `ngmodule-lazy-load` | `loadChildren` returning a module | Should be `loadComponent` |
-| `class-based-guard` | Guard as class, not `CanActivateFn` | Deprecated pattern |
-| `class-based-resolver` | Resolver class, not `ResolveFn` | Same |
-| `missing-title` | Route without `title` | Accessibility |
-| `missing-wildcard` | No `**` route in config | Broken URLs |
-| `routeDepth` | Nesting depth of children | Complexity |
-| `routeCount` | Total routes in config | Size |
-| `guardCount` | Guards attached | Complexity |
+| `eager-route` | `component:` — the component is in the initial bundle whether it is visited or not | `loadComponent:`, `loadChildren:`, a redirect, a pathless layout route |
+| `ngmodule-lazy-load` | `loadChildren` whose expression names something ending in `Module` | `loadChildren` resolving to routes |
+| `class-based-guard` | A guard written as an identifier starting with a capital letter | `authGuard`, an inline arrow function |
+| `class-based-resolver` | A resolver value starting with a capital letter | a functional `ResolveFn` |
+| `missing-title` | A route that renders (`component` or `loadComponent`) and sets no `title` | a redirect, or a layout route that only holds `children` |
+| `missing-wildcard` | A **root** config with no `path: '**'` | a child config — a `**` there would swallow its siblings' paths |
+
+### The one heuristic, and what follows from it
+
+Telling a class guard from a functional one needs the file it is imported
+from, and single-file analysis does not open it. Angular's own convention
+carries the rule: `AuthGuard` is a class, `authGuard` is a function.
+
+Because it can be wrong, **`class-based-guard` and `class-based-resolver` are
+reported but never gate a build**, and `guardCount` is not a guarded metric. A
+false positive in CI is a wall with no door.
+
+`ngmodule-lazy-load` reads the same way — a symbol named `AdminModule` is an
+NgModule by universal convention — but it is only reported too.
+
+### What gates CI
+
+`eagerRoutes` only. A route turning from lazy to eager is exact, only happens
+when someone changes how it loads, and the way to fix it is the way you wanted
+it anyway. It is also debt on a newly added configuration.
+
+`routeCount`, `routeDepth` and `guardCount` grow with legitimate work and are
+reported only.
 
 ### Coverage limitation
 
-Routes built dynamically at runtime cannot be analyzed statically. Report a
-`dynamicRoutes` count in the run object so partial coverage is visible — same
-principle as `unknownNodeTypes`.
+Array entries that are not literal route objects — a spread, a variable, a
+function call — cannot be read. They are counted in `run.dynamicRoutes` and
+named in the terminal and the report, so partial coverage is visible instead
+of silent. Same principle as `unknownNodeTypes`.
 
 ### To verify
 
-Class-based guards were deprecated around v15, but the exact removal version is
-unconfirmed. Check the Angular deprecation guide before writing this rule's
-message text.
-
----
+Class-based guards were deprecated around v15, but the exact removal version
+is unconfirmed. Check the Angular deprecation guide before the rule's message
+text claims one.
 
 ## 4. Service rules (v1.2 — tier 1)
 

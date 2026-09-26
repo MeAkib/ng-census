@@ -18,5 +18,7 @@ export * from './baseline.js';
 export * from './analyze.js';
 export { analyzeClass } from './rules/class.js';
 export { analyzeTemplate } from './rules/template.js';
+export { analyzeRoutes } from './rules/route.js';
 export type { TemplateRuleResult } from './rules/template.js';
 export type { ClassRuleResult } from './rules/class.js';
+export type { RouteRuleResult } from './rules/route.js';
