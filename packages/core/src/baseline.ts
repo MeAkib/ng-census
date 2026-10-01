@@ -108,6 +108,9 @@ const DEBT_METRICS: readonly string[] = [
   'emptyLifecycleHooks',
   'emptyConstructors',
   'eagerRoutes',
+  // A new component reaching into ActivatedRoute for an id, when the router
+  // can hand it over as an input, is the same kind of arrival-time debt.
+  'activatedRouteReads',
 ];
 
 /** Raw decorator flags where one value is unambiguously a step backwards. */
@@ -148,6 +151,7 @@ export const METRIC_LABELS: Readonly<Record<string, string>> = {
   routeCount: 'routes',
   routeDepth: 'route nesting depth',
   guardCount: 'guards',
+  activatedRouteReads: 'route reads via ActivatedRoute',
 };
 
 export function createBaseline(result: AnalysisResult): Baseline {

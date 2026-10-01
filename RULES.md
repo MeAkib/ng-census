@@ -34,6 +34,35 @@ exactly the code this tool exists to find.
 Properties, get accessors and set accessors are all walked. A decorated
 get/set pair counts **once**, by property name.
 
+#### `activatedRouteReads` — route state a component reads for itself
+
+```ts
+private route = inject(ActivatedRoute);
+id = this.route.snapshot.paramMap.get('id');
+```
+
+Counts reads of `params`, `paramMap`, `queryParams`, `queryParamMap` and
+`data`, through a field initialised with `inject(ActivatedRoute)` or a
+constructor parameter typed as one. The `snapshot` form counts the same as the
+observable form, and neither is double counted.
+
+The modern form is an input the router sets, which removes the router
+dependency from the component altogether:
+
+```ts
+// provideRouter(routes, withComponentInputBinding())
+readonly id = input<string>();
+```
+
+**Only reads of route state count.** A component that injects `ActivatedRoute`
+to navigate relative to itself — `router.navigate(['..'], { relativeTo })` — is
+doing something input binding cannot replace, and is not flagged.
+
+`fragment` is not counted: it is not bound.
+
+Finding: `activated-route-params`. It is debt on a newly added component; it
+does not gate changes to existing ones.
+
 #### Empty hooks and empty constructors
 
 Older Angular CLI versions generated `constructor() {}` and an empty
@@ -215,6 +244,9 @@ it dominates pre-2023 training data.
 | `missing-onpush` | No OnPush, no signals | OnPush / zoneless-ready | component |
 | `empty-lifecycle-hook` | `ngOnInit() {}` and other hooks with no statements | delete it | component, service |
 | `empty-constructor` | `constructor() {}` with no parameters | delete it | component, service |
+| `activated-route-params` | Reading params or data from `ActivatedRoute` | an `input()` the router sets | component |
+| `deprecated-can-load` | `canLoad` guard | `canMatch` | route |
+| `missing-component-input-binding` | Root router setup without input binding | `withComponentInputBinding()` | route |
 | `class-based-guard` | Guard as class | `CanActivateFn` | route |
 | `class-based-resolver` | Resolver as class | `ResolveFn` | route |
 | `eager-route` | `component:` in route config | `loadComponent:` | route |
@@ -279,6 +311,43 @@ found. That is the single-file rule, not an oversight.
 | `class-based-resolver` | A resolver value starting with a capital letter | a functional `ResolveFn` |
 | `missing-title` | A route that renders (`component` or `loadComponent`) and sets no `title` | a redirect, or a layout route that only holds `children` |
 | `missing-wildcard` | A **root** config with no `path: '**'` | a child config — a `**` there would swallow its siblings' paths |
+| `deprecated-can-load` | `canLoad:` on a route | `canMatch:` |
+| `missing-component-input-binding` | A **root** config that does not enable binding route state to component inputs | a child config, or one whose setup we cannot see |
+
+### Binding route state to component inputs
+
+Since v16 the router can hand path parameters, matrix parameters, query
+parameters, static route data and resolver results straight to a routed
+component as inputs. A component that only wanted an id then needs no router
+dependency at all.
+
+It is off unless asked for, in one of two ways:
+
+```ts
+provideRouter(routes, withComponentInputBinding())
+RouterModule.forRoot(routes, { bindToComponentInputs: true })
+```
+
+`componentInputBinding` records what was seen, raw and three-valued per
+invariant I1:
+
+| Value | Means |
+|---|---|
+| `on` | the setup asks for it |
+| `off` | a root setup that does not |
+| `unknown` | we cannot see the setup — a `Routes` constant handed to `provideRouter` in another file, or a `forChild` call, which has no such option |
+
+`missing-component-input-binding` fires only on `off`. An unknown is never
+reported as missing: that would be a guess about a file we did not open.
+
+The matching component-side rule is `activated-route-params` in section 1.
+
+### `canLoad` and `canMatch`
+
+`canLoad` was deprecated in v15.1. The two are not the same guard: `canLoad`
+only prevents the bundle downloading, while `canMatch` decides whether the
+route matches at all, so the router can fall through to another route — which
+is nearly always what was meant.
 
 ### The one heuristic, and what follows from it
 
@@ -297,7 +366,8 @@ NgModule by universal convention — but it is only reported too.
 
 `eagerRoutes` only. A route turning from lazy to eager is exact, only happens
 when someone changes how it loads, and the way to fix it is the way you wanted
-it anyway. It is also debt on a newly added configuration.
+it anyway. It is also debt on a newly added configuration, as is
+`activatedRouteReads` on a newly added component.
 
 `routeCount`, `routeDepth` and `guardCount` grow with legitimate work and are
 reported only.

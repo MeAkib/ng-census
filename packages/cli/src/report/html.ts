@@ -87,6 +87,17 @@ const BURNDOWN_RULES: ReadonlyArray<{ rule: string; label: string; modern: strin
   { rule: 'class-based-resolver', label: 'Class-based resolver', modern: 'ResolveFn' },
   { rule: 'missing-title', label: 'Route with no title', modern: 'title on the route' },
   { rule: 'missing-wildcard', label: 'Root config with no ** route', modern: "a '**' route" },
+  { rule: 'deprecated-can-load', label: 'canLoad guard', modern: 'canMatch' },
+  {
+    rule: 'missing-component-input-binding',
+    label: 'Route state not bound to inputs',
+    modern: 'withComponentInputBinding()',
+  },
+  {
+    rule: 'activated-route-params',
+    label: 'Reading params from ActivatedRoute',
+    modern: 'an input() bound by the router',
+  },
 ];
 
 // ------------------------------------------------------------ class sets ---

@@ -1,7 +1,7 @@
 import { Node } from 'ts-morph';
 import type { ArrayLiteralExpression, ObjectLiteralExpression } from 'ts-morph';
 import { positionOfNode } from '../discover.js';
-import type { Finding, RouteMetrics } from '../types.js';
+import type { ComponentInputBindingFlag, Finding, RouteMetrics } from '../types.js';
 
 /**
  * Rules that read a route configuration.
@@ -34,6 +34,7 @@ export function analyzeRoutes(
   array: ArrayLiteralExpression,
   file: string,
   isRootConfig: boolean,
+  componentInputBinding: ComponentInputBindingFlag = 'unknown',
 ): RouteRuleResult {
   const findings: Finding[] = [];
   const counts = { routes: 0, guards: 0, eager: 0, lazy: 0, dynamic: 0 };
@@ -56,10 +57,14 @@ export function analyzeRoutes(
 
   function readRoute(route: ObjectLiteralExpression, depth: number): void {
     const at = () => ({ file, ...positionOfNode(route) });
-    const path = stringProperty(route, 'path');
+    const raw = stringProperty(route, 'path');
+    // The root route's path is the empty string. Printing nothing for it makes
+    // a finding read as though the route had no path at all.
+    const path = raw === '' ? "''" : raw;
 
     checkLoading(route, at, path);
     checkGuards(route, at);
+    checkCanLoad(route, at, path);
     checkResolvers(route, at);
     checkTitle(route, at, path);
 
@@ -134,6 +139,23 @@ export function analyzeRoutes(
     }
   }
 
+  /**
+   * `canLoad` was deprecated in v15.1 in favour of `canMatch`.
+   *
+   * They are not the same guard. `canLoad` only stops the bundle downloading;
+   * `canMatch` decides whether the route matches at all, so the router can
+   * fall through to another route — which is what people nearly always meant.
+   */
+  function checkCanLoad(
+    route: ObjectLiteralExpression,
+    at: () => { file: string; line: number; col: number },
+    path: string | undefined,
+  ): void {
+    if (!propertyValue(route, 'canLoad')) return;
+
+    findings.push({ rule: 'deprecated-can-load', ...at(), detail: path ?? 'canLoad' });
+  }
+
   function checkResolvers(
     route: ObjectLiteralExpression,
     at: () => { file: string; line: number; col: number },
@@ -176,6 +198,18 @@ export function analyzeRoutes(
 
   walk(array, 1);
 
+  // Route state can be handed straight to component inputs since v16, which
+  // removes the router dependency from every component that only wanted an
+  // id. It is one argument, and it is off unless asked for.
+  if (isRootConfig && componentInputBinding === 'off') {
+    findings.push({
+      rule: 'missing-component-input-binding',
+      file,
+      ...positionOfNode(array),
+      detail: 'withComponentInputBinding() not enabled',
+    });
+  }
+
   // A wildcard belongs in the root configuration, and only there. A lazy child
   // config with a `**` would swallow paths meant for its siblings.
   if (isRootConfig && !hasWildcard(array)) {
@@ -194,13 +228,21 @@ export function analyzeRoutes(
       guardCount: counts.guards,
       eagerRoutes: counts.eager,
       lazyRoutes: counts.lazy,
+      componentInputBinding,
     },
     findings,
     dynamicRoutes: counts.dynamic,
   };
 }
 
-/** Is there a `path: '**'` anywhere at the top level of this config? */
+/**
+ * Is there a catch-all route at the top level of this config?
+ *
+ * Only a path that is exactly two asterisks catches everything. Since v21.1 a
+ * wildcard segment may sit inside a longer path, with segments before and
+ * after it, and such a route matches one shape of URL rather than every
+ * unmatched one — so it is not the catch-all a root config needs.
+ */
 function hasWildcard(array: ArrayLiteralExpression): boolean {
   return array
     .getElements()

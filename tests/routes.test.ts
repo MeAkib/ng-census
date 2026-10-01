@@ -46,6 +46,8 @@ describe('finding route configs', () => {
       'src/app/app.config.ts::provideRouter', // inline in provideRouter()
       'src/app/dynamic.routes.ts::dynamicRoutes', // a typed const
       'src/app/feature.routes.ts::featureRoutes', // a typed const
+      'src/app/legacy-extra.routes.ts::forChild', // RouterModule.forChild()
+      'src/app/modern.config.ts::provideRouter', // inline, input binding on
     ]);
   });
 
@@ -174,5 +176,96 @@ describe('routes in the CI gate', () => {
     const report = compareToBaseline(baseline, result);
     assert.equal(report.regressions.length, 0);
     assert.equal(report.newEntityDebt.length, 0);
+  });
+});
+
+describe('route state that could be a component input', () => {
+  // Since v16 the router can hand path params, query params, static data and
+  // resolver results straight to a component as inputs, so a component that
+  // only wanted an id needs no router dependency at all.
+
+  async function component(className: string): Promise<Entity> {
+    const { entities } = await run();
+    const match = entities.find((e) => e.kind === 'component' && e.className === className);
+    assert.ok(match, `expected a component named ${className}`);
+    return match;
+  }
+
+  test('counts every read of route state through ActivatedRoute', async () => {
+    const entity = await component('DetailComponent');
+    const reads = entity.findings.filter((f) => f.rule === 'activated-route-params');
+
+    // paramMap, queryParamMap and data — snapshot reads count the same.
+    assert.deepEqual(reads.map((f) => f.detail).sort(), [
+      'route.data',
+      'route.paramMap',
+      'route.queryParamMap',
+    ]);
+    assert.equal((entity.metrics as { activatedRouteReads: number }).activatedRouteReads, 3);
+  });
+
+  test('leaves alone what input binding cannot replace', async () => {
+    const entity = await component('DetailComponent');
+    // The same component navigates with `relativeTo: this.route`. That needs
+    // the router; only the route *state* reads are replaceable.
+    assert.equal(entity.findings.filter((f) => f.detail === 'route').length, 0);
+  });
+
+  test('a component using input() reports nothing', async () => {
+    const entity = await component('BoundComponent');
+    assert.deepEqual(entity.findings.map((f) => f.rule), []);
+  });
+
+  test('a new component reaching into ActivatedRoute is debt', async () => {
+    const result = await run();
+    const baseline = createBaseline(result);
+    baseline.entities = baseline.entities.filter((e) => !e.id.endsWith('::DetailComponent'));
+
+    const report = compareToBaseline(baseline, result);
+    assert.ok(report.newEntityDebt.some((d) => d.metric === 'activatedRouteReads' && d.value === 3));
+  });
+});
+
+describe('router setup', () => {
+  test('flags a root config that leaves input binding off', async () => {
+    const entity = await config('provideRouter');
+    assert.equal((entity.metrics as { componentInputBinding: string }).componentInputBinding, 'off');
+    assert.ok(entity.findings.some((f) => f.rule === 'missing-component-input-binding'));
+  });
+
+  test('says nothing when the setup turns it on', async () => {
+    const { entities } = await run();
+    const modern = entities.find((e) => e.filePath.endsWith('modern.config.ts'));
+    assert.ok(modern);
+
+    assert.equal((modern.metrics as { componentInputBinding: string }).componentInputBinding, 'on');
+    assert.deepEqual(modern.findings.map((f) => f.rule), []);
+  });
+
+  test('never claims a config is missing an option it cannot have', async () => {
+    // forChild has no input-binding option, and a plain `Routes` constant may
+    // be passed to provideRouter in a file we did not open. Both are unknown,
+    // and an unknown must not be reported as off.
+    for (const name of ['featureRoutes', 'forChild']) {
+      const entity = await config(name);
+      assert.equal((entity.metrics as { componentInputBinding: string }).componentInputBinding, 'unknown');
+      assert.ok(!entity.findings.some((f) => f.rule === 'missing-component-input-binding'));
+    }
+  });
+
+  test('flags canLoad, which v15.1 replaced with canMatch', async () => {
+    const entity = await config('forChild');
+    const found = entity.findings.filter((f) => f.rule === 'deprecated-can-load');
+
+    // canLoad only stops the bundle downloading; canMatch decides whether the
+    // route matches at all, so the router can fall through to another route.
+    assert.equal(found.length, 1);
+    assert.equal(found[0]?.detail, 'reports');
+  });
+
+  test('names the root route by its empty path, not by nothing', async () => {
+    const entity = await config('provideRouter');
+    const eager = entity.findings.filter((f) => f.rule === 'eager-route');
+    assert.ok(eager.some((f) => f.detail === "'': component"));
   });
 });

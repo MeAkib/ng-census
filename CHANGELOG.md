@@ -20,6 +20,14 @@ breaks.
   `class-based-resolver`, `missing-title` and `missing-wildcard`. Typed
   `Routes` constants, inline `provideRouter([...])`, and
   `RouterModule.forRoot/forChild` are all recognised.
+- **Three rules about the router and components.**
+  `activated-route-params` finds components reading `paramMap`, `queryParams`
+  or `data` out of an injected `ActivatedRoute`, which the router has been able
+  to bind as component inputs since v16;
+  `missing-component-input-binding` finds a root setup that never turned that
+  on; and `deprecated-can-load` finds `canLoad` guards, replaced by `canMatch`
+  in v15.1. Injecting `ActivatedRoute` for relative navigation is not flagged,
+  because input binding cannot replace it.
 - Routes that cannot be read because they are built at runtime are counted in
   `run.dynamicRoutes` and named in the terminal and report, so partial
   coverage is visible rather than silent.

@@ -162,6 +162,26 @@ A route built at runtime — spread in, or returned by a function — cannot be
 read from the source. Those are counted separately rather than quietly left
 out, so you can see how much of the config was actually measured.
 
+### Route state as component inputs
+
+Since Angular v16 the router can pass path parameters, query parameters, route
+data and resolver results straight to a component as inputs. A component that
+reads them itself is doing work the router offers to do:
+
+```ts
+// before — the component depends on the router
+private route = inject(ActivatedRoute);
+id = this.route.snapshot.paramMap.get('id');
+
+// after — provideRouter(routes, withComponentInputBinding())
+readonly id = input<string>();
+```
+
+ng-census reports both halves: `activated-route-params` on the component, and
+`missing-component-input-binding` on a root router setup that has not turned
+the feature on. Injecting `ActivatedRoute` for relative navigation is not
+flagged — input binding cannot replace that.
+
 Only `eagerRoutes` fails a build. Guards and resolvers are reported, never
 gated: telling a class guard from a functional one relies on the naming
 convention, and a heuristic that fails a build is a wall with no door.

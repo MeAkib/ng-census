@@ -62,6 +62,13 @@ export interface ComponentMetrics {
   outputs: number | null;
   subscribeCalls: number | null;
   signalApiCalls: number | null;
+  /**
+   * Reads of route state through an injected `ActivatedRoute`: `params`,
+   * `paramMap`, `queryParams`, `queryParamMap`, `data`, and their `snapshot`
+   * forms. Since v16 the router can bind all of these straight to component
+   * inputs.
+   */
+  activatedRouteReads: number | null;
   lifecycleHooks: number | null;
   /** Lifecycle hooks with no statements in their body. Also counted in `lifecycleHooks`. */
   emptyLifecycleHooks: number | null;
@@ -92,12 +99,22 @@ export interface ComponentMetrics {
 }
 
 /** Metrics shapes stay separate per kind. Routes are not component-shaped. */
+/**
+ * Whether this configuration turns on binding route state to component inputs.
+ *
+ * Raw, per invariant I1, and three-valued on purpose. `"unknown"` is the
+ * honest answer for a `Routes` constant that is handed to `provideRouter` in
+ * some other file: not off, just not visible from here.
+ */
+export type ComponentInputBindingFlag = 'on' | 'off' | 'unknown';
+
 export interface RouteMetrics {
   routeCount: number | null;
   routeDepth: number | null;
   guardCount: number | null;
   eagerRoutes: number | null;
   lazyRoutes: number | null;
+  componentInputBinding: ComponentInputBindingFlag;
 }
 
 export interface ServiceMetrics {

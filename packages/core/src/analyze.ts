@@ -153,7 +153,12 @@ export async function analyzeProject(options: AnalyzeOptions): Promise<AnalysisR
     }
 
     for (const config of findRouteConfigs(sourceFile)) {
-      const result = analyzeRoutes(config.array, filePath, config.isRoot);
+      const result = analyzeRoutes(
+        config.array,
+        filePath,
+        config.isRoot,
+        config.componentInputBinding,
+      );
       dynamicRoutes += result.dynamicRoutes;
 
       entities.push({
@@ -217,6 +222,7 @@ function buildComponentEntity(
     lifecycleHooks: classResult.lifecycleHooks,
     emptyLifecycleHooks: classResult.emptyLifecycleHooks,
     emptyConstructors: classResult.emptyConstructors,
+    activatedRouteReads: classResult.activatedRouteReads,
     publicMethods: classResult.publicMethods,
     classLoc: classResult.classLoc,
 

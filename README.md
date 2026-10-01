@@ -60,6 +60,8 @@ old pattern. Adding components, dependencies or code is never a failure.
 | No `OnPush` and no signals | `OnPush` |
 | Routes with `component:`, or loading an NgModule | `loadComponent`, routes |
 | Class guards and resolvers, routes with no `title` | `CanActivateFn`, `ResolveFn`, a title |
+| `canLoad` guards | `canMatch` |
+| Reading `route.snapshot.paramMap` for an id | an `input()` the router binds |
 
 Also: method calls in bindings, `[innerHTML]`, and root route configs with no
 `**` wildcard. Every finding has a file, line and column. Exact definitions:

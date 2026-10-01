@@ -6,7 +6,12 @@ import type {
   ObjectLiteralExpression,
   SourceFile,
 } from 'ts-morph';
-import type { ChangeDetectionFlag, StandaloneFlag, TemplateKind } from './types.js';
+import type {
+  ChangeDetectionFlag,
+  ComponentInputBindingFlag,
+  StandaloneFlag,
+  TemplateKind,
+} from './types.js';
 
 /**
  * Finding Angular entities in a source file.
@@ -206,6 +211,16 @@ export interface DiscoveredRoutes {
    * nothing is better than a warning that might be wrong.
    */
   isRoot: boolean;
+  /**
+   * Whether this router setup binds route state to component inputs.
+   *
+   * Read from the same call the routes were passed to:
+   * `provideRouter(routes, withComponentInputBinding())` or
+   * `RouterModule.forRoot(routes, { bindToComponentInputs: true })`. A config
+   * not passed to either in this file is `"unknown"` — saying "off" would be a
+   * guess about a file we did not open.
+   */
+  componentInputBinding: ComponentInputBindingFlag;
   position: { line: number; col: number };
 }
 
@@ -234,7 +249,12 @@ export function findRouteConfigs(sourceFile: SourceFile): DiscoveredRoutes[] {
   const seen = new Set<ArrayLiteralExpression>();
   const used = new Map<string, number>();
 
-  const add = (array: ArrayLiteralExpression, name: string, isRoot: boolean): void => {
+  const add = (
+    array: ArrayLiteralExpression,
+    name: string,
+    isRoot: boolean,
+    componentInputBinding: ComponentInputBindingFlag,
+  ): void => {
     if (seen.has(array)) return;
     seen.add(array);
 
@@ -249,6 +269,7 @@ export function findRouteConfigs(sourceFile: SourceFile): DiscoveredRoutes[] {
       array,
       name: count === 1 ? name : `${name}#${count}`,
       isRoot,
+      componentInputBinding,
       position: positionOfNode(array),
     });
   };
@@ -263,16 +284,25 @@ export function findRouteConfigs(sourceFile: SourceFile): DiscoveredRoutes[] {
         : '';
     if (!ROUTER_CALLS.has(name)) continue;
 
-    const [first] = call.getArguments();
+    const [first, ...rest] = call.getArguments();
+    const isRoot = ROOT_ROUTER_CALLS.has(name);
+
+    // Only a root call can turn input binding on, so only a root call can be
+    // seen to have left it off. `forChild` has no such option, and "unknown"
+    // is the honest answer there.
+    const binding: ComponentInputBindingFlag = isRoot
+      ? readComponentInputBinding(rest.map((argument) => argument.getText()))
+      : 'unknown';
+
     if (first && Node.isArrayLiteralExpression(first)) {
-      add(first, name, ROOT_ROUTER_CALLS.has(name));
+      add(first, name, isRoot, binding);
       continue;
     }
 
     // provideRouter(routes) — the array is declared above in the same file.
     if (first && Node.isIdentifier(first)) {
       const declared = findArrayVariable(sourceFile, first.getText());
-      if (declared) add(declared, first.getText(), ROOT_ROUTER_CALLS.has(name));
+      if (declared) add(declared, first.getText(), isRoot, binding);
     }
   }
 
@@ -282,10 +312,25 @@ export function findRouteConfigs(sourceFile: SourceFile): DiscoveredRoutes[] {
     if (!initializer || !Node.isArrayLiteralExpression(initializer)) continue;
     if (!isRouteType(declaration.getTypeNode()?.getText())) continue;
 
-    add(initializer, declaration.getName(), false);
+    add(initializer, declaration.getName(), false, 'unknown');
   }
 
   return found;
+}
+
+/**
+ * Did the router setup ask for route state to be bound to component inputs?
+ *
+ * Both spellings count: `withComponentInputBinding()` for `provideRouter`, and
+ * `bindToComponentInputs: true` in `RouterModule.forRoot`'s options. Reading
+ * the argument text is enough — these are written literally, and a config
+ * built somewhere else stays `"unknown"` rather than being guessed at.
+ */
+function readComponentInputBinding(args: string[]): ComponentInputBindingFlag {
+  const text = args.join(' ');
+  if (text.includes('withComponentInputBinding')) return 'on';
+  if (/bindToComponentInputs\s*:\s*true/.test(text)) return 'on';
+  return 'off';
 }
 
 /** `Routes`, `Route[]`, and their namespaced spellings. */

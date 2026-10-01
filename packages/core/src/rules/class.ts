@@ -23,6 +23,8 @@ export interface ClassRuleResult {
   emptyLifecycleHooks: number;
   /** Constructors with no parameters and no statements. */
   emptyConstructors: number;
+  /** Reads of route state through an injected ActivatedRoute. */
+  activatedRouteReads: number;
   publicMethods: number;
   classLoc: number;
   /**
@@ -61,6 +63,15 @@ const SIGNAL_IO = new Set(['input', 'output', 'model', 'viewChild', 'contentChil
  */
 const TEARDOWN_SUBJECTS = new Set(['Subject', 'ReplaySubject']);
 
+/**
+ * Route state a component reads from `ActivatedRoute`.
+ *
+ * Exactly the four things the router can bind to a component input since v16,
+ * plus `data`, which covers both static route data and resolver results.
+ * `fragment` is not here: it is not bound.
+ */
+const ROUTE_STATE = new Set(['params', 'paramMap', 'queryParams', 'queryParamMap', 'data']);
+
 export function analyzeClass(
   classDecl: ClassDeclaration,
   file: string,
@@ -78,6 +89,7 @@ export function analyzeClass(
   findRxjsStateFields(classDecl, file, findings);
   const emptyLifecycleHooks = findEmptyLifecycleHooks(classDecl, file, findings);
   const emptyConstructors = findEmptyConstructors(classDecl, file, findings);
+  const activatedRouteReads = findActivatedRouteReads(classDecl, file, findings);
 
   return {
     injectedDeps: constructorDeps + inject,
@@ -90,6 +102,7 @@ export function analyzeClass(
     lifecycleHooks: countLifecycleHooks(classDecl),
     emptyLifecycleHooks,
     emptyConstructors,
+    activatedRouteReads,
     publicMethods: countPublicMethods(classDecl),
     classLoc: measureClassLoc(classDecl),
     signalFields: collectSignalFields(classDecl),
@@ -390,6 +403,81 @@ function findEmptyConstructors(
 function hasEmptyBody(body: Node | undefined): boolean {
   if (!body || !Node.isBlock(body)) return false;
   return body.getStatements().length === 0;
+}
+
+/**
+ * Reading route parameters out of an injected `ActivatedRoute`.
+ *
+ *     private route = inject(ActivatedRoute);
+ *     id = this.route.snapshot.paramMap.get('id');
+ *
+ * Since Angular v16 the router can hand those values straight to the
+ * component as inputs, so the component needs no router dependency at all:
+ *
+ *     // provideRouter(routes, withComponentInputBinding())
+ *     readonly id = input<string>();
+ *
+ * Path parameters, matrix parameters, query parameters, static route data and
+ * resolver results are all bound this way.
+ *
+ * Only *reads of route state* count. A component that injects `ActivatedRoute`
+ * to navigate relative to itself — `router.navigate(['..'], { relativeTo })` —
+ * is doing something input binding cannot replace, and is left alone.
+ */
+function findActivatedRouteReads(
+  classDecl: ClassDeclaration,
+  file: string,
+  findings: Finding[],
+): number {
+  const names = activatedRouteNames(classDecl);
+  if (names.size === 0) return 0;
+
+  let count = 0;
+
+  for (const access of classDecl.getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)) {
+    const property = access.getName();
+    if (!ROUTE_STATE.has(property)) continue;
+
+    // `this.route.paramMap` and `this.route.snapshot.paramMap` both count, and
+    // `snapshot` is not itself route state, so neither is double counted.
+    const base = access.getExpression().getText().replace(/\.snapshot$/, '');
+    const owner = base.replace(/^this\./, '');
+    if (!names.has(owner)) continue;
+
+    count += 1;
+    findings.push({
+      rule: 'activated-route-params',
+      ...startPosition(access, file),
+      detail: `${owner}.${property}`,
+    });
+  }
+
+  return count;
+}
+
+/**
+ * Names bound to an `ActivatedRoute` in this class: a constructor parameter
+ * typed as one, or a field initialised with `inject(ActivatedRoute)`.
+ */
+function activatedRouteNames(classDecl: ClassDeclaration): Set<string> {
+  const names = new Set<string>();
+
+  for (const ctor of classDecl.getConstructors()) {
+    for (const parameter of ctor.getParameters()) {
+      if (parameter.getTypeNode()?.getText().endsWith('ActivatedRoute')) {
+        names.add(parameter.getName());
+      }
+    }
+  }
+
+  for (const property of classDecl.getProperties()) {
+    const initializer = property.getInitializer()?.getText() ?? '';
+    if (/^inject\s*<?[^(]*\(\s*ActivatedRoute\s*\)/.test(initializer)) {
+      names.add(property.getName());
+    }
+  }
+
+  return names;
 }
 
 function countLifecycleHooks(classDecl: ClassDeclaration): number {
